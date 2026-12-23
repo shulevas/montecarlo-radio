@@ -84,6 +84,16 @@ with sync_playwright() as p:
     md = page.evaluate("(() => { const m = navigator.mediaSession.metadata; return m && [m.title, m.artist, m.artwork.length]; })()")
     check("lock screen metadata = current song", md and md[0] == title and md[1] == artist, str(md))
 
+    # pause / resume from outside the app, as iOS does around another app's recording
+    page.wait_for_timeout(2000)
+    page.evaluate("window.__radio.audio.pause()")
+    page.wait_for_timeout(1000)
+    st = page.evaluate("window.__radio.state")
+    check("plain: system pause stays paused", st["status"] == "idle" and not st["wantPlay"], str(st))
+    page.evaluate("window.__radio.audio.play()")
+    page.wait_for_function("window.__radio.state.status === 'playing' && window.__radio.state.wantPlay", timeout=20000)
+    check("plain: system resume brings it back", True)
+
     page.click("#play")
     check("plain: pause", page.evaluate("window.__radio.state.status") == "idle")
 
@@ -110,6 +120,14 @@ with sync_playwright() as p:
     med = statistics.median(ratios) if ratios else 0
     check("quiet: 3 % is ~30 dB below 100 %", -36 < med < -24, f"-> {[round(r, 1) for r in ratios]} dB")
     check("manual volume: label shows 3%", page.text_content("#vol-value") == "3%", page.text_content("#vol-value"))
+
+    page.wait_for_timeout(2000)
+    page.evaluate("window.__radio.keepAlive.pause()")
+    page.wait_for_timeout(500)
+    check("quiet: system pause", page.evaluate("window.__radio.state.status") == "idle")
+    page.evaluate("window.__radio.keepAlive.play()")
+    page.wait_for_function("window.__radio.state.status === 'playing'", timeout=20000)
+    check("quiet: system resume brings it back", True)
 
     set_level(page, 25)
     page.wait_for_timeout(15000)

@@ -169,8 +169,8 @@
 
     a.addEventListener('playing', () => {
       if (a !== audio) return;
+      if (pausedBySystem) { start(); return; }   // iOS resumed us: jump to the live edge
       attempts = 0;
-      pausedBySystem = false;
       lastProgressAt = Date.now();
       setStatus('playing', 'Live');
       pollMeta();
@@ -201,6 +201,7 @@
         if (!wantPlay) return;
         if (err && err.name === 'NotAllowedError') {
           wantPlay = false;
+          pausedBySystem = true;   // a resume from the background may be refused: retry on return
           setStatus('idle', 'Tap to play');
         } else if (!err || err.name !== 'AbortError') {
           scheduleReconnect();
@@ -249,6 +250,7 @@
       keepAlive = new Audio(silentWavUrl());
       keepAlive.loop = true;
       keepAlive.setAttribute('playsinline', '');
+      keepAlive.addEventListener('play', () => { if (quiet && pausedBySystem) start(); });
       keepAlive.addEventListener('pause', () => {
         // iOS paused our media (call, another app, lock screen pause): treat as a system pause
         if (quiet && wantPlay && !switching()) systemPaused();
@@ -486,10 +488,26 @@
     setStatus('idle', text || 'Paused');
   }
 
-  // iOS interruption, another app took audio, headphones unplugged: resume when we come back
+  // iOS interruption (e.g. another app records the microphone), headphones unplugged.
+  // Keep the media elements as they are: iOS can only resume what is still there.
+  // No retry timer: play() during a recording could cut the recording off.
   function systemPaused() {
-    stop();
+    wantPlay = false;
     pausedBySystem = true;
+    clearReconnect();
+    quietStop();
+    setStatus('idle', 'Paused');
+  }
+
+  // iOS 16.4+: tells when an interruption is over, even while we stay in the background
+  if (navigator.audioSession && navigator.audioSession.addEventListener) {
+    let last = navigator.audioSession.state;
+    navigator.audioSession.addEventListener('statechange', () => {
+      const now = navigator.audioSession.state;
+      const over = last === 'interrupted' && now !== 'interrupted';
+      last = now;
+      if (over && pausedBySystem) start();
+    });
   }
 
   function clearReconnect() {
@@ -708,6 +726,7 @@
   // tiny debug hook for automated checks
   window.__radio = {
     get audio() { return audio; },
+    get keepAlive() { return keepAlive; },
     get ctx() { return ctx; },
     get gainNode() { return gainNode; },
     Resampler,
